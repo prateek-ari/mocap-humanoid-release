@@ -7,7 +7,9 @@ The wrapper gets the console's pid, so if the console dies the bridge gets SIGIN
 its own stop-and-release path. STOP sends SIGINT too (the same as Ctrl-C in a terminal).
 
 ``check`` runs the two read-only auto-checks and answers the Go question with "no": nothing
-moves. ``go`` passes ``--go``: after the two auto-checks the arms take over.
+moves. ``go`` passes ``--go``: after the two auto-checks the arms take over. ``reconnect``
+restarts the robot's software so it listens on the robot cable again
+(``tools/control/k1_reconnect.py``; the robot goes limp for about a minute).
 On a ``go`` the robot's 500 Hz joint data is recorded (``k1_flight_recorder.py``, read-only)
 into the run's session folder, and stopped when the run ends.
 """
@@ -102,9 +104,9 @@ class K1LiveRunner:
 
     def start(self, action: str, *, net: str, operator: str, head: bool, time_limit_s: int,
               model: Path) -> dict[str, Any]:
-        """Start a ``check`` or a ``go``; refuses while one runs."""
-        if action not in ("check", "go"):
-            raise ValueError("action must be check or go")
+        """Start a ``check``, a ``go`` or a ``reconnect``; refuses while one runs."""
+        if action not in ("check", "go", "reconnect"):
+            raise ValueError("action must be check, go or reconnect")
         if time_limit_s not in RUN_LIMITS_S:
             raise ValueError(f"time_limit_s must be one of {RUN_LIMITS_S}")
         if not re.fullmatch(r"[0-9A-Za-z.:_-]{1,64}", net or ""):
@@ -123,6 +125,10 @@ class K1LiveRunner:
                 argv.append("--no-head")
             if action == "go":
                 argv.append("--go")
+            if action == "reconnect":
+                argv = [str(python), "-u", str(self.repo_root / "tools" / "control" / "k1_reconnect.py")]
+                if self.transport == "fake":
+                    argv.append("--practice")
             self.log_dir.mkdir(parents=True, exist_ok=True)
             log_path = self.log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-console-{action}.log"
             log = open(log_path, "wb")
@@ -303,6 +309,10 @@ class K1LiveRunner:
         lines = list(run["lines"])
         code = run["process"].returncode
         refused = next((l for l in reversed(lines) if l.startswith("REFUSED")), None)
+        if run["action"] == "reconnect":
+            if code == 0:
+                return {"outcome": "passed", "reason": None}
+            return {"outcome": "refused", "reason": refused or f"the reconnect stopped (exit {code})"}
         if run["action"] == "check":
             if refused and "not confirmed" in refused:
                 return {"outcome": "ready", "reason": None}

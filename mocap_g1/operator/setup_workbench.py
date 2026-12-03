@@ -2563,7 +2563,7 @@ class SetupWorkbench:
         return self.k1_live.status()
 
     def k1_live_start(self, body: Mapping[str, Any]) -> dict[str, Any]:
-        """POST /api/v1/setup/k1/live: ``action`` check (read-only) or go (the arms move)."""
+        """POST /api/v1/setup/k1/live: ``action`` check (read-only), go (the arms move) or reconnect."""
         self._require_desktop_tools()
         action = body.get("action")
         head = body.get("head", True)

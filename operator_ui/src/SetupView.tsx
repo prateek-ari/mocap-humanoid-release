@@ -30,7 +30,8 @@ import type { Led } from './status'
 
 /** Step 13 · the robot's checks, in plain words, with what to do when one is red. */
 const K1_CHECK_TEXT: Record<string, { label: string; fix: string }> = {
-  answers: { label: 'Robot answers', fix: 'Robot cable in and laptop on, then switch the robot off and on. Wait 2 minutes, then Check robot again.' },
+  answers: { label: 'Robot answers', fix: 'The robot is not connected to this laptop. Press Reconnect robot below.' },
+  reconnect: { label: 'Robot connected to this laptop', fix: '' },
   robot: { label: 'Robot standing in walking mode', fix: 'Set walking mode with the remote. The robot hangs on the hoist, arms down, head straight.' },
   sending: { label: 'Suit stream running', fix: 'Do step 1: Start stream (Xsens must be streaming).' },
   calibrated: { label: 'Performer calibrated', fix: 'Do step 2: Calibrate.' },
@@ -44,8 +45,9 @@ const K1_CHECK_TEXT: Record<string, { label: string; fix: string }> = {
 const K1_ADVICE: [string, string][] = [
   ['robot mode is prepare', 'The robot is not in walking mode. Set walking mode with the remote, then Check robot.'],
   ['robot mode is damping', 'The robot is not in walking mode. Set walking mode with the remote, then Check robot.'],
-  ['did not report its serial', 'The robot does not answer on the cable. Switch the robot off and on with the cable in and the laptop on, wait 2 minutes, then Check robot.'],
-  ['no robot mode', 'The robot does not answer. Wait 1 minute (it may be starting), then Check robot. If it repeats, switch the robot off and on.'],
+  ['did not report its serial', 'The robot is not connected. Press Reconnect robot in step 3 (the robot goes limp for about a minute), then Check robot.'],
+  ['did not answer on the robot cable', 'The robot is not connected. Press Reconnect robot in step 3 (the robot goes limp for about a minute), then Check robot.'],
+  ['no robot mode', 'The robot does not answer. Wait 1 minute (it may be starting), then Check robot. If it repeats, press Reconnect robot in step 3.'],
   ['lag_stop', 'The performer moved too fast for too long. Start again and move slowly at first.'],
   ['stream_late', 'The suit data came late. Check the suit and the network, then start again.'],
   ['source_hard_timeout', 'The suit stream stopped. Check step 1 (stream running), then start again.'],
@@ -72,6 +74,7 @@ export function k1Banner(run: K1LiveRun | null): { tone: 'idle' | 'busy' | 'go' 
   const followed = typeof live.following_s === 'number' ? live.following_s : 0
   const limit = run.settings.time_limit_s
   if (run.running) {
+    if (run.action === 'reconnect') return { tone: 'busy', title: 'Reconnecting the robot…', detail: 'The robot is limp for about a minute. Keep clear of it.' }
     if (run.stop_requested) return { tone: 'busy', title: 'Stopping…', detail: 'The arms slow down and are handed back to the robot.' }
     if (run.action === 'check' || !state) return { tone: 'busy', title: 'Checking the robot and the stream…', detail: 'Nothing moves during the check.' }
     if (state === 'following') return { tone: 'go', title: `FOLLOWING · ${minutesText(followed)} of ${minutesText(limit)}`, detail: 'The robot copies the performer. The performer can move: slow moves first.' }
@@ -82,6 +85,9 @@ export function k1Banner(run: K1LiveRun | null): { tone: 'idle' | 'busy' | 'go' 
   }
   const outcome = run.result?.outcome
   const reason = run.result?.reason ?? null
+  if (run.action === 'reconnect') return outcome === 'passed'
+    ? { tone: 'ok', title: 'Robot reconnected', detail: 'Set walking mode with the remote, then press Check robot (step 3).' }
+    : { tone: 'bad', title: 'Robot not reconnected', detail: (reason ?? 'See the red line in step 3.').replace(/^REFUSED: /, '') }
   if (outcome === 'ready') return { tone: 'ok', title: 'All checks green: ready', detail: 'Go to step 4: Start robot.' }
   if (outcome === 'passed') return { tone: 'ok', title: 'Finished', detail: 'The run ended normally. Start again with step 4.' }
   if (outcome === 'stopped') return { tone: 'ok', title: 'Stopped', detail: 'The arms were handed back to the robot. Start again with step 4.' }
@@ -746,8 +752,9 @@ export function SetupView({ client, initial, hidden = false }: SetupViewProps) {
 
   const [k1Live, setK1Live] = useState<K1LiveStatus | null>(null)
   const [k1LiveError, setK1LiveError] = useState<string | null>(null)
-  const [k1Pending, setK1Pending] = useState<'check' | 'go' | 'stop' | null>(null)
+  const [k1Pending, setK1Pending] = useState<'check' | 'go' | 'reconnect' | 'stop' | null>(null)
   const [k1Confirm, setK1Confirm] = useState(false)
+  const [k1ReconnectAsk, setK1ReconnectAsk] = useState(false)
   const [k1Demo, setK1Demo] = useState(loadK1Demo)
   const updateK1Demo = (change: Partial<typeof k1Demo>) => {
     setK1Demo((current) => {
@@ -774,7 +781,7 @@ export function SetupView({ client, initial, hidden = false }: SetupViewProps) {
     return () => { active = false; window.clearInterval(timer) }
   }, [client, step, setup.desktop_tools])
 
-  async function k1Action(action: 'check' | 'go' | 'stop') {
+  async function k1Action(action: 'check' | 'go' | 'reconnect' | 'stop') {
     setK1Pending(action)
     setK1LiveError(null)
     try {
@@ -1765,6 +1772,11 @@ export function SetupView({ client, initial, hidden = false }: SetupViewProps) {
     const others = k1Live?.other_dds ?? []
     const checks = run?.checks ?? []
     const step3Done = run?.action === 'check' && run.result?.outcome === 'ready'
+    /** The robot's software is not on the cable: a check or run found no answer, or a reconnect failed. */
+    const needsReconnect = !robotRunning && !!run && (run.action === 'reconnect'
+      ? run.result?.outcome !== 'passed'
+      : checks.some((item) => item.key === 'answers' && item.ok === false))
+    const canReconnect = known && status.installed && !robotRunning && k1Pending === null
     async function controlLive(liveJob: JobSummary, command: ControlCommand) {
       setControlError(null)
       setControlPending(command)
@@ -1881,12 +1893,44 @@ export function SetupView({ client, initial, hidden = false }: SetupViewProps) {
                     return (
                       <li key={item.key}>
                         <Lamp state={lampOf(item.ok)} />
-                        <span>{text?.label ?? item.key}{item.ok === false && <small>{text?.fix ?? item.text}</small>}</span>
+                        <span>{text?.label ?? item.key}{(item.ok === false || (item.key === 'reconnect' && item.text)) && <small>{text?.fix || item.text}</small>}</span>
                         <strong>{item.ok === true ? 'OK' : item.ok === false ? 'FIX' : '…'}</strong>
                       </li>
                     )
                   })}
                 </ul>
+              )}
+              {k1ReconnectAsk && !robotRunning ? (
+                <div className="setup-callout is-warning" role="alertdialog" aria-label="Reconnect the robot?">
+                  <AlertTriangle aria-hidden="true" />
+                  <div>
+                    <p><strong>Reconnect the robot:</strong> its software restarts, so it goes <strong>limp for about a minute</strong>.</p>
+                    <ol className="calibrate-steps">
+                      <li>The robot sits, lies down, or hangs on the hoist, so it cannot fall.</li>
+                      <li>Nobody holds its arms or stands within reach.</li>
+                    </ol>
+                    <div className="setup-actions">
+                      <button type="button" className="panel-key setup-run is-primary" disabled={!canReconnect} onClick={() => { setK1ReconnectAsk(false); void k1Action('reconnect') }}><RefreshCw aria-hidden="true" />Yes, reconnect the robot</button>
+                      <button type="button" className="panel-key" onClick={() => setK1ReconnectAsk(false)}>Cancel</button>
+                    </div>
+                  </div>
+                </div>
+              ) : needsReconnect ? (
+                <div className="setup-callout is-warning" role="alert">
+                  <AlertTriangle aria-hidden="true" />
+                  <div>
+                    <p><strong>The robot is not connected to this laptop.</strong> Press Reconnect robot: it fixes this by itself in about a minute.</p>
+                    <div className="setup-actions">
+                      <button type="button" className="panel-key setup-run is-primary" disabled={!canReconnect} onClick={() => setK1ReconnectAsk(true)}><RefreshCw aria-hidden="true" />Reconnect robot</button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="setup-actions">
+                  <button type="button" className="panel-key" disabled={!canReconnect} onClick={() => setK1ReconnectAsk(true)}>
+                    {robotRunning && run?.action === 'reconnect' ? <RefreshCw className="spin" aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}Reconnect robot
+                  </button>
+                </div>
               )}
             </li>
 

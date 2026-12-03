@@ -46,7 +46,8 @@ export interface K1Status {
 export type K1OpenOutcome = 'opened' | 'already_open' | 'failed'
 
 /** Step 13's live robot panel: ``GET /api/v1/setup/k1/live``. */
-export type K1LiveAction = 'check' | 'go'
+/** reconnect: restart the robot's software so it listens on the robot cable again (it goes limp ~1 min). */
+export type K1LiveAction = 'check' | 'go' | 'reconnect'
 export type K1LiveOutcome = 'ready' | 'passed' | 'stopped' | 'refused' | 'failed'
 export interface K1LiveCheck { key: string; ok: boolean | null; text: string }
 export interface K1LiveRun {

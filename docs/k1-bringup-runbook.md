@@ -400,10 +400,11 @@ treat a fall reading older than 3 periods as unknown), and no joint state is mal
   stands). Send the probe output to the developers.
 - The robot does not answer at all ("did not answer on the robot cable", `WaitForService timed
   out channel=rt/LocoApiTopic`, although ping works): its software started before the cable had a
-  link and listens on the robot's internal networks only. Switch the robot off and on with the
-  cable in and the PC on (or `sudo systemctl restart booster-daemon` on the robot), then check
-  that `ss -uan | grep -c 192.168.10.102` there is above 0 (0 means it is still not listening:
-  restart again).
+  link and listens on the robot's internal networks only. The cable links 30-50 s after power-on,
+  so switching the robot off and on does not fix it. Press **Reconnect robot** on the Real K1 page
+  (step 3): it restarts the robot's software (the robot goes limp for about a minute) and waits
+  until it listens on the cable, up to 3 tries. By hand: on the robot
+  `sudo systemctl restart booster-daemon`, then `ss -uan | grep -c 192.168.10.102` must be above 0.
 - The robot answers but does not report its serial: read the serial and the firmware version in Booster's app
   and pass `--attested-robot-id <serial> --firmware <version>`. Later motion steps then need
   `--attested-robot-id <serial>` every time.
@@ -910,3 +911,25 @@ straight ahead, then Calibrate again.` It is a warning: the calibration is still
 (the Setup console) the live tool answers each request with one
 `STATUS {"calibration_result": {...}}` line, and the recording state is the `suit_recording`
 field of its `STATUS` lines.
+
+## Reconnect robot: one-time robot setup
+
+The Real K1 page's **Reconnect robot** button (`tools/control/k1_reconnect.py`) logs in to the
+robot over the cable with this PC's key and restarts the robot's software. Set up once per robot
+and PC (from the PC; the robot's password is asked by `ssh` and `sudo`):
+
+```bash
+ssh-keygen -t ed25519 -N "" -f ~/.ssh/k1_robot_ed25519            # on the PC, once
+ssh booster@192.168.10.102 "mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo 'from=\"192.168.10.10\" $(cat ~/.ssh/k1_robot_ed25519.pub)' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+ssh -t booster@192.168.10.102 'echo "booster ALL=(root) NOPASSWD: /usr/bin/systemctl restart booster-daemon" | sudo tee /etc/sudoers.d/mocap-reconnect >/dev/null && sudo chmod 440 /etc/sudoers.d/mocap-reconnect && sudo visudo -c'
+```
+
+Also on the robot: `/usr/local/sbin/mocap-wait-cable` (waits up to 60 s for `192.168.10.102` on
+`enP9p1s0`, then exits 0) and the drop-in
+`/etc/systemd/system/booster-daemon.service.d/mocap-wait-cable.conf`
+(`ExecStartPre=/usr/local/sbin/mocap-wait-cable`, `TimeoutStartSec=300`), then
+`sudo systemctl daemon-reload`. With it the robot's software waits for the cable at power-on, so
+Reconnect is rarely needed; without the laptop the robot starts 60 s later than before. A Booster
+firmware update may remove these files: the page then says the robot needs its one-time setup.
+Undo: delete the three files on the robot, `sudo systemctl daemon-reload`, and the key line in
+`~/.ssh/authorized_keys`.
