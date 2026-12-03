@@ -38,6 +38,8 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
+import contextlib
+import gc
 import getpass
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
@@ -1334,13 +1336,35 @@ def final_status(run: LiveRun, rig: Any) -> None:
                release_events=events[-6:])
 
 
+@contextlib.contextmanager
+def no_full_gc() -> Any:
+    """No full garbage collection while the arms are ours; one after the release.
+
+    A full collection walks every object, and the run keeps every tick row, so its pause
+    grows with the run: on the client laptop (2026-12-03) it passed the 0.1 s tick deadline
+    at ~55 s in every run (real_time_lost). Young collections still run; cyclic garbage
+    that reaches the old generation waits for the collection after the release.
+    """
+    old = gc.get_threshold()
+    gc.collect()
+    gc.freeze()  # the startup heap (SDK, numpy, model) leaves the scans for good
+    gc.set_threshold(old[0], old[1], 1 << 30)  # CPython 3.11-3.13: no automatic full collection
+    try:
+        yield
+    finally:
+        gc.set_threshold(*old)
+        gc.unfreeze()
+        gc.collect()
+
+
 def follow(run: LiveRun, gate: Any, rig: Any) -> None:
     """Take over and follow; every exit path ends with the arms handed back."""
-    try:
-        _follow(run, gate, rig)
-    finally:
-        run.end_head()  # after the release: neutral (normal stop only), then close
-        final_status(run, rig)
+    with no_full_gc():
+        try:
+            _follow(run, gate, rig)
+        finally:
+            run.end_head()  # after the release: neutral (normal stop only), then close
+            final_status(run, rig)
 
 
 def _follow(run: LiveRun, gate: Any, rig: Any) -> None:
