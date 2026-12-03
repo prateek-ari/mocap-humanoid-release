@@ -398,7 +398,13 @@ treat a fall reading older than 3 periods as unknown), and no joint state is mal
   (back up the file, add the address, reboot the robot in damping). Ask Booster before you change it.
 - Fall topic "event-or-missing": motion stays blocked (a remembered "ready" is no proof the robot
   stands). Send the probe output to the developers.
-- The robot does not report its serial: read the serial and the firmware version in Booster's app
+- The robot does not answer at all ("did not answer on the robot cable", `WaitForService timed
+  out channel=rt/LocoApiTopic`, although ping works): its software started before the cable had a
+  link and listens on the robot's internal networks only. Switch the robot off and on with the
+  cable in and the PC on (or `sudo systemctl restart booster-daemon` on the robot), then check
+  that `ss -uan | grep -c 192.168.10.102` there is above 0 (0 means it is still not listening:
+  restart again).
+- The robot answers but does not report its serial: read the serial and the firmware version in Booster's app
   and pass `--attested-robot-id <serial> --firmware <version>`. Later motion steps then need
   `--attested-robot-id <serial>` every time.
 

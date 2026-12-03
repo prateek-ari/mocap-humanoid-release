@@ -1013,6 +1013,11 @@ def quick_session(args: argparse.Namespace) -> Any:
         raise
     made = [path for path in set(root.iterdir()) - before if (path / "session.json").is_file()] \
         if root.is_dir() else []
+    if not made:  # the probe makes its session once the robot answers: no session = no answer
+        report_checks(("answers", False, commission.NO_ANSWER_HINT[0].upper()
+                       + commission.NO_ANSWER_HINT[1:]))
+        raise commission.CommissionError("auto-check 1 (robot) failed: "
+                                         + commission.NO_ANSWER_HINT)
     if code != 0 or len(made) != 1:
         report_checks(("answers", False, "the probe did not pass (its lines are in the log)"))
         raise commission.CommissionError("auto-check 1 (robot) failed: the probe did not pass "

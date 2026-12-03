@@ -161,6 +161,16 @@ HINTS = {
     "unexpected": "a program error: send the session folder to the developers",
 }
 
+#: Shown when the probe gets no answer at all (no serial): what the people on site check.
+NO_ANSWER_HINT = (
+    "the robot's software did not answer on the robot cable. Check: "
+    "(1) the cable from this PC to the robot is pushed in at both ends; "
+    "(2) no other ROS 2 / DDS program is open on this PC (Isaac Sim, Booster Studio's simulator); "
+    "(3) if the robot was switched on before the cable and this PC were ready, or the cable was "
+    "replugged while it started, its software does not listen on the cable: hold the robot or "
+    "hang it on the hoist, switch it off and on with the cable in and this PC on, wait 1 minute, "
+    "then check again.")
+
 ask: Callable[[str], str] = input  # tests replace it
 
 
@@ -921,8 +931,9 @@ def run_probe(args: argparse.Namespace) -> int:
     identity = {"serial": serial, "firmware": info.get("version") or "", "source": "queried"}
     if not serial:
         if not (args.attested_robot_id and args.firmware):
-            print("ERROR: the robot did not report its serial number. Read the serial and the "
-                  "firmware version in Booster's app and pass --attested-robot-id and --firmware.",
+            print("ERROR: the robot did not report its serial number: " + NO_ANSWER_HINT
+                  + "\nIf the robot answers but has no serial, read the serial and the firmware "
+                  "version in Booster's app and pass --attested-robot-id and --firmware.",
                   file=sys.stderr)
             return 2
         identity = {"serial": args.attested_robot_id, "firmware": args.firmware,
